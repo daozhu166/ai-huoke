@@ -1,7 +1,6 @@
 import "server-only";
 import { canAdmin, canWrite } from "./labels";
 import { displayName } from "./format";
-import type { LlmVendor } from "./llm/types";
 import type { Icp } from "./icp";
 import type { Role } from "./labels";
 import { loadSession, type Session } from "./session";
@@ -13,7 +12,6 @@ export type Actor = {
   role: Role;
   icp: Icp;
   offer: string;
-  vendor: LlmVendor;
 };
 
 export function json(data: unknown, status = 200) {
@@ -65,7 +63,6 @@ export function actorOf(session: Extract<Session, { kind: "ready" }>): Actor {
     role: session.workspace.role,
     icp: session.workspace.icp,
     offer: session.workspace.offer,
-    vendor: session.workspace.llmVendor,
   };
 }
 

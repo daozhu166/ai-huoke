@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const facts = insightFacts(await loadAnalytics(actor.workspaceId));
     const result = await (await getProvider(actor.workspaceId)).analyze(facts);
     const paragraphs = result.notice ? [result.notice, ...result.paragraphs] : result.paragraphs;
-    await saveInsight(actor.workspaceId, paragraphs, result.mode);
+    await saveInsight(actor.workspaceId, paragraphs, result.mode, result.providerLabel);
     return json({ paragraphs, mode: result.mode, providerLabel: result.providerLabel, notice: result.notice });
   } catch (error) {
     return serverError(error);

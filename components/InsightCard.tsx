@@ -9,11 +9,13 @@ import { OutputMark } from "./marks";
 export function InsightCard({
   paragraphs,
   mode,
+  label,
   at,
   canWrite,
 }: {
   paragraphs: string[];
   mode: LlmMode;
+  label: string;
   at: string | null;
   canWrite: boolean;
 }) {
@@ -40,7 +42,7 @@ export function InsightCard({
         <h2>结果分析</h2>
         {canWrite ? <button className="btn tiny" type="button" disabled={pending} onClick={refresh}>按当前数字重新生成</button> : null}
       </div>
-      <OutputMark mode={mode} />
+      <OutputMark mode={mode} label={label} />
       <ul>
         {paragraphs.map((item) => <li key={item}>{item}</li>)}
       </ul>

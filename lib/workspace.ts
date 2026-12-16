@@ -3,8 +3,6 @@ import { randomUUID } from "node:crypto";
 import { withTransaction, type Query } from "./db";
 import { asBool, asObject, asStr, displayName, shanghaiToday } from "./format";
 import { DEFAULT_ICP, DEFAULT_OFFER, normalizeIcp } from "./icp";
-import { isVendor } from "./llm";
-import type { LlmVendor } from "./llm/types";
 import { isRole, statusLabel, type LeadStatus, type Role } from "./labels";
 import type { MemberRecord, WorkspaceView } from "./records";
 import { scoreByRules } from "./score";
@@ -243,21 +241,16 @@ export async function memberRows(query: Query, workspaceId: string): Promise<Mem
 }
 
 function mapWorkspace(row: Record<string, unknown>, role: Role): WorkspaceView {
-  const vendor = asStr(row.llm_vendor);
   const mode = asStr(row.insight_mode);
   return {
     id: asStr(row.id),
     name: asStr(row.name),
     offer: asStr(row.offer),
     icp: normalizeIcp(asObject(row.icp)),
-    llmVendor: (isVendor(vendor) ? vendor : "xai") as LlmVendor,
-    llmBaseUrl: asStr(row.llm_base_url),
-    llmModel: asStr(row.llm_model),
-    llmKeySaved: asStr(row.llm_key_ciphertext) !== "",
-    llmKeyHint: asStr(row.llm_key_hint),
     role,
     insightText: row.insight_text == null ? null : asStr(row.insight_text),
     insightMode: mode === "live" || mode === "fallback" ? mode : null,
+    insightProvider: asStr(row.insight_provider),
     insightAt: row.insight_at == null ? null : new Date(asStr(row.insight_at)).toISOString(),
   };
 }

@@ -3,29 +3,25 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { roleLabel } from "@/lib/labels";
-import type { LlmVendor } from "@/lib/llm/types";
 import type { MemberRecord, WorkspaceView } from "@/lib/records";
 import { send } from "./client";
+import { ModelConnections, type ConnectionItem } from "./ModelConnections";
 import { SampleTag } from "./marks";
-
-type Connection = {
-  source: "workspace" | "environment" | "none";
-  hint: string;
-  ready: boolean;
-};
 
 export function SettingsPanel({
   workspace,
   members,
   viewerId,
   canAdmin,
-  connection,
+  connections,
+  envNote,
 }: {
   workspace: WorkspaceView;
   members: MemberRecord[];
   viewerId: string;
   canAdmin: boolean;
-  connection: Connection;
+  connections: ConnectionItem[];
+  envNote: string | null;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -41,15 +37,6 @@ export function SettingsPanel({
     minUnits: workspace.icp.minUnits == null ? "" : String(workspace.icp.minUnits),
     keywords: workspace.icp.keywords.join("、"),
   });
-  const [llm, setLlm] = useState({
-    vendor: workspace.llmVendor,
-    baseUrl: workspace.llmBaseUrl,
-    model: workspace.llmModel,
-    apiKey: "",
-  });
-  const [llmMessage, setLlmMessage] = useState<string | null>(null);
-  const [llmError, setLlmError] = useState<string | null>(null);
-  const [llmPending, setLlmPending] = useState(false);
 
   function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -66,53 +53,6 @@ export function SettingsPanel({
     }
   }
 
-  async function saveLlm() {
-    setLlmError(null);
-    setLlmMessage(null);
-    setLlmPending(true);
-    try {
-      await send("/api/llm", "POST", llm);
-      setLlm((current) => ({ ...current, apiKey: "" }));
-      setLlmMessage("模型连接已保存。页面只保留密钥末四位。");
-      router.refresh();
-    } catch (caught) {
-      setLlmError(caught instanceof Error ? caught.message : "没有保存");
-    } finally {
-      setLlmPending(false);
-    }
-  }
-
-  async function testLlm() {
-    setLlmError(null);
-    setLlmMessage(null);
-    setLlmPending(true);
-    try {
-      const result = await send<{ ok: boolean; message: string }>("/api/llm/test", "POST", llm);
-      if (result.ok) setLlmMessage(result.message);
-      else setLlmError(result.message);
-    } catch (caught) {
-      setLlmError(caught instanceof Error ? caught.message : "没有连上");
-    } finally {
-      setLlmPending(false);
-    }
-  }
-
-  async function clearLlmKey() {
-    setLlmError(null);
-    setLlmMessage(null);
-    setLlmPending(true);
-    try {
-      await send("/api/llm", "DELETE");
-      setLlm((current) => ({ ...current, apiKey: "" }));
-      setLlmMessage("已清除页面上保存的密钥。没有环境变量时，会改用规则引擎。");
-      router.refresh();
-    } catch (caught) {
-      setLlmError(caught instanceof Error ? caught.message : "没有清除");
-    } finally {
-      setLlmPending(false);
-    }
-  }
-
   async function changeRole(userId: string, role: string) {
     setError(null);
     try {
@@ -122,9 +62,6 @@ export function SettingsPanel({
       setError(caught instanceof Error ? caught.message : "没有改角色");
     }
   }
-
-  const vendorDefault = llm.vendor === "openai" ? "https://api.openai.com/v1" : "https://api.x.ai/v1";
-  const modelDefault = llm.vendor === "openai" ? "gpt-4o-mini" : "grok-3";
 
   return (
     <div className="stack">
@@ -169,61 +106,7 @@ export function SettingsPanel({
         ))}
       </section>
     </div>
-    <section className="panel">
-      <h2>模型连接</h2>
-      <p>{connectionText(connection)}</p>
-      {canAdmin ? (
-        <>
-          <p className="small muted">密钥在服务器上加密保存。保存之后，页面只显示末四位，不会再把完整密钥发回浏览器。</p>
-          <div className="form-grid">
-            <label className="field">服务商
-              <select value={llm.vendor} onChange={(event) => setLlm({ ...llm, vendor: event.target.value as LlmVendor })} disabled={llmPending}>
-                <option value="xai">xAI</option>
-                <option value="openai">OpenAI</option>
-              </select>
-            </label>
-            <label className="field">模型名称
-              <input value={llm.model} onChange={(event) => setLlm({ ...llm, model: event.target.value })} placeholder={modelDefault} disabled={llmPending} autoComplete="off" />
-            </label>
-            <label className="field wide">接口地址，留空则用服务商默认地址
-              <input value={llm.baseUrl} onChange={(event) => setLlm({ ...llm, baseUrl: event.target.value })} placeholder={vendorDefault} disabled={llmPending} autoComplete="off" />
-            </label>
-            <label className="field wide">API 密钥
-              <input
-                type="password"
-                value={llm.apiKey}
-                onChange={(event) => setLlm({ ...llm, apiKey: event.target.value })}
-                placeholder={connection.source === "workspace" ? "已保存。留空则不更换密钥" : "粘贴密钥，只这一次发给服务器"}
-                disabled={llmPending}
-                autoComplete="new-password"
-                spellCheck={false}
-              />
-            </label>
-          </div>
-          <div className="actions" style={{ marginTop: 12 }}>
-            <button className="btn primary" type="button" onClick={saveLlm} disabled={llmPending}>保存密钥</button>
-            <button className="btn" type="button" onClick={testLlm} disabled={llmPending}>测试连接</button>
-            {connection.source === "workspace" ? <button className="btn danger" type="button" onClick={clearLlmKey} disabled={llmPending}>清除密钥</button> : null}
-          </div>
-          {llmMessage ? <p className="message">{llmMessage}</p> : null}
-          {llmError ? <p className="error">{llmError}</p> : null}
-        </>
-      ) : <p className="small muted">只有管理员和所有者可以填写、测试或清除密钥。</p>}
-    </section>
+    <ModelConnections connections={connections} canAdmin={canAdmin} envNote={envNote} />
     </div>
   );
-}
-
-function connectionText(connection: Connection): string {
-  if (connection.source === "workspace") {
-    return connection.hint
-      ? `当前使用本页保存的密钥，••••${connection.hint}。解析、评分、草稿和分析会先调用模型，失败时改用规则引擎并标明。`
-      : "当前使用本页保存的密钥。解析、评分、草稿和分析会先调用模型，失败时改用规则引擎并标明。";
-  }
-  if (connection.source === "environment") {
-    return connection.hint
-      ? `本页还没有密钥。进程环境里的 LLM_API_KEY 会先被使用，末四位 ${connection.hint}。在这里保存后，以页面上的密钥为准。`
-      : "本页还没有密钥。进程环境里的 LLM_API_KEY 会先被使用。在这里保存后，以页面上的密钥为准。";
-  }
-  return "还没有模型密钥。解析、评分、草稿和分析由规则引擎完成，页面会标明不是大模型。";
 }

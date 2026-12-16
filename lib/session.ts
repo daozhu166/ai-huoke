@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { getIdentity } from "../cursor/identity.js";
-import { vendorLabel } from "./llm";
+import { activeSummary } from "./llm/credentials";
 import type { MemberRecord, WorkspaceView } from "./records";
 import { toViewer, type Viewer } from "./viewer";
 import { ensureWorkspace } from "./workspace";
@@ -35,13 +35,14 @@ export const loadSession = cache(async (): Promise<Session> => {
     if (!viewer) return { kind: "anonymous", reason: "invalid_claims" };
     if (viewer.kind !== "person") return { kind: "key" };
     const ready = await ensureWorkspace(viewer);
+    const models = await activeSummary(ready.workspace.id);
     return {
       kind: "ready",
       viewer,
       workspace: ready.workspace,
       members: ready.members,
-      llmReady: ready.workspace.llmKeySaved || (process.env.LLM_API_KEY?.trim() ?? "") !== "",
-      llmVendorLabel: vendorLabel(ready.workspace.llmVendor),
+      llmReady: models.ready,
+      llmVendorLabel: models.label,
     };
   } catch (error) {
     if (process.env.NODE_ENV !== "production") console.error(error);

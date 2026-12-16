@@ -2,6 +2,7 @@ import "server-only";
 import { sanitizeFilters, summarizeFilters } from "../filters";
 import { clampText } from "../format";
 import { scoreByRules } from "../score";
+import { providerOf, type LlmProtocol } from "./catalog";
 import type { ResolvedLlm } from "./credentials";
 import { assertPublicEndpoint, EndpointError } from "./endpoint";
 import { fallbackNotice, fallbackProvider } from "./fallback";
@@ -13,37 +14,38 @@ export function createLiveProvider(resolved: ResolvedLlm): LlmProvider {
   const base = resolved.baseUrl.replace(/\/$/, "");
   const model = resolved.model;
   const apiKey = resolved.apiKey;
-  const label = resolved.vendor === "openai" ? "OpenAI" : "xAI";
+  const protocol = providerOf(resolved.provider).protocol;
+  const label = resolved.label;
 
   return {
-    id: resolved.vendor,
+    id: resolved.provider,
     label,
     mode: "live",
     parseCriteria: (text) =>
       attempt(
         label,
-        () => completeJson(base, model, apiKey, PARSE_SYSTEM, text),
+        () => completeJson(protocol, base, model, apiKey, PARSE_SYSTEM, text),
         (value) => normalizeParse(value),
         () => fallbackProvider.parseCriteria(text),
       ),
     scoreLead: (input) =>
       attempt(
         label,
-        () => completeJson(base, model, apiKey, SCORE_SYSTEM, JSON.stringify(scorePayload(input))),
+        () => completeJson(protocol, base, model, apiKey, SCORE_SYSTEM, JSON.stringify(scorePayload(input))),
         (value) => normalizeScore(value, input),
         () => fallbackProvider.scoreLead(input),
       ),
     draftOutreach: (input) =>
       attempt(
         label,
-        () => completeJson(base, model, apiKey, DRAFT_SYSTEM, JSON.stringify(draftPayload(input))),
+        () => completeJson(protocol, base, model, apiKey, DRAFT_SYSTEM, JSON.stringify(draftPayload(input))),
         (value) => normalizeDraft(value, input),
         () => fallbackProvider.draftOutreach(input),
       ),
     analyze: (input) =>
       attempt(
         label,
-        () => completeJson(base, model, apiKey, INSIGHT_SYSTEM, JSON.stringify(input)),
+        () => completeJson(protocol, base, model, apiKey, INSIGHT_SYSTEM, JSON.stringify(input)),
         (value) => normalizeInsight(value, input),
         () => fallbackProvider.analyze(input),
       ),
@@ -72,84 +74,156 @@ class LlmError extends Error {
   }
 }
 
-export async function probeConnection(input: { baseUrl: string; model: string; apiKey: string }): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+export async function probeConnection(input: ResolvedLlm): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
   try {
-    const response = await postChat(
-      input.baseUrl,
-      input.apiKey,
-      {
-        model: input.model,
-        temperature: 0,
-        max_tokens: 16,
-        messages: [{ role: "user", content: "Reply with ok." }],
-      },
-      12000,
-    );
+    const response = await sendChat(input, "Reply with ok.", "", 16, false, 12000);
     await discard(response);
-    if (response.status >= 300 && response.status < 400) return { ok: false, message: "接口要求跳转，已停止。请填写最终的 https 地址。" };
-    if (response.status === 401 || response.status === 403) return { ok: false, message: "密钥被拒绝。" };
-    if (response.status === 404) return { ok: false, message: "这个地址没有对话接口。" };
-    if (response.status === 429) return { ok: false, message: "模型繁忙，稍后再试。" };
-    if (!response.ok) return { ok: false, message: "连接没有成功。" };
-    return { ok: true, message: "已连上模型。解析、评分、草稿和分析会使用这把密钥。" };
+    return probeMessage(response.status, input.label);
   } catch (error) {
     if (error instanceof EndpointError) return { ok: false, message: error.message };
     return { ok: false, message: "连接没有成功。" };
   }
 }
 
-async function completeJson(base: string, model: string, apiKey: string, system: string, user: string): Promise<unknown> {
+async function completeJson(protocol: LlmProtocol, base: string, model: string, apiKey: string, system: string, user: string): Promise<unknown> {
   try {
-    const response = await postChat(
-      base,
-      apiKey,
-      {
-        model,
-        temperature: 0.2,
-        max_tokens: 900,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user.slice(0, 6000) },
-        ],
-      },
-      20000,
-    );
-    if (response.status === 401 || response.status === 403) {
-      await discard(response);
-      throw new LlmError("rejected");
-    }
-    if (response.status === 429) {
-      await discard(response);
-      throw new LlmError("busy");
-    }
-    if (!response.ok || (response.status >= 300 && response.status < 400)) {
-      await discard(response);
-      throw new LlmError("failed");
-    }
-    const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
-    const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== "string") throw new LlmError("failed");
-    return parseJson(content);
+    const sent = await dispatch(protocol, base, model, apiKey, system, user.slice(0, 6000), 900, true, 20000);
+    return await readJsonContent(sent.response, sent.protocol);
   } catch (error) {
     if (error instanceof LlmError) throw error;
     throw new LlmError("failed");
   }
 }
 
-async function postChat(base: string, apiKey: string, body: unknown, timeoutMs: number): Promise<Response> {
-  await assertPublicEndpoint(base);
+async function sendChat(input: ResolvedLlm, user: string, system: string, maxTokens: number, jsonMode: boolean, timeoutMs: number): Promise<Response> {
+  const protocol = providerOf(input.provider).protocol;
+  const sent = await dispatch(protocol, input.baseUrl, input.model, input.apiKey, system, user, maxTokens, jsonMode, timeoutMs);
+  return sent.response;
+}
+
+async function dispatch(protocol: LlmProtocol, base: string, model: string, apiKey: string, system: string, user: string, maxTokens: number, jsonMode: boolean, timeoutMs: number): Promise<{ response: Response; protocol: LlmProtocol }> {
+  if (protocol === "anthropic") {
+    return { protocol, response: await postJson(`${base}/messages`, { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }, anthropicBody(model, system, user, maxTokens), timeoutMs) };
+  }
+  if (protocol === "gemini") {
+    const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
+    const response = await postJson(url, { "x-goog-api-key": apiKey }, geminiBody(system, user, maxTokens, jsonMode), timeoutMs);
+    if (jsonMode && response.status === 400) {
+      await discard(response);
+      return { protocol, response: await postJson(url, { "x-goog-api-key": apiKey }, geminiBody(system, user, maxTokens, false), timeoutMs) };
+    }
+    return { protocol, response };
+  }
+  const url = `${base}/chat/completions`;
+  const response = await postJson(url, { authorization: `Bearer ${apiKey}` }, openaiBody(model, system, user, maxTokens, jsonMode), timeoutMs);
+  if (jsonMode && response.status === 400) {
+    await discard(response);
+    return { protocol, response: await postJson(url, { authorization: `Bearer ${apiKey}` }, openaiBody(model, system, user, maxTokens, false), timeoutMs) };
+  }
+  return { protocol, response };
+}
+
+function probeMessage(status: number, label: string): { ok: true; message: string } | { ok: false; message: string } {
+  if (status >= 300 && status < 400) return { ok: false, message: "接口要求跳转，已停止。请填写最终的 https 地址。" };
+  if (status === 401 || status === 403) return { ok: false, message: "密钥被拒绝。" };
+  if (status === 404) return { ok: false, message: "这个地址没有对话接口。" };
+  if (status === 429) return { ok: false, message: "模型繁忙，稍后再试。" };
+  if (status < 200 || status >= 300) return { ok: false, message: "连接没有成功。" };
+  return { ok: true, message: `已连上 ${label}。解析、评分、草稿和分析会使用这个连接。` };
+}
+
+async function readJsonContent(response: Response, protocol: LlmProtocol): Promise<unknown> {
+  if (response.status === 401 || response.status === 403) {
+    await discard(response);
+    throw new LlmError("rejected");
+  }
+  if (response.status === 429) {
+    await discard(response);
+    throw new LlmError("busy");
+  }
+  if (!response.ok || (response.status >= 300 && response.status < 400)) {
+    await discard(response);
+    throw new LlmError("failed");
+  }
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const content = payload ? pickText(protocol, payload) : "";
+  if (!content) throw new LlmError("failed");
+  return parseJson(content);
+}
+
+function pickText(protocol: LlmProtocol, payload: Record<string, unknown>): string {
+  if (protocol === "anthropic") {
+    const blocks = Array.isArray(payload.content) ? payload.content : [];
+    return blocks.map((block) => {
+      if (!block || typeof block !== "object") return "";
+      const text = (block as { text?: unknown }).text;
+      return typeof text === "string" ? text : "";
+    }).join("");
+  }
+  if (protocol === "gemini") {
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+    const first = candidates[0];
+    if (!first || typeof first !== "object") return "";
+    const content = (first as { content?: { parts?: unknown } }).content;
+    const parts = content && Array.isArray(content.parts) ? content.parts : [];
+    return parts.map((part) => {
+      if (!part || typeof part !== "object") return "";
+      const text = (part as { text?: unknown }).text;
+      return typeof text === "string" ? text : "";
+    }).join("");
+  }
+  const choices = Array.isArray(payload.choices) ? payload.choices : [];
+  const first = choices[0];
+  if (!first || typeof first !== "object") return "";
+  const message = (first as { message?: { content?: unknown } }).message;
+  return typeof message?.content === "string" ? message.content : "";
+}
+
+function openaiBody(model: string, system: string, user: string, maxTokens: number, jsonMode: boolean) {
+  return {
+    model,
+    temperature: 0.2,
+    max_tokens: maxTokens,
+    ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+    messages: [
+      ...(system ? [{ role: "system", content: system }] : []),
+      { role: "user", content: user },
+    ],
+  };
+}
+
+function anthropicBody(model: string, system: string, user: string, maxTokens: number) {
+  return {
+    model,
+    max_tokens: maxTokens,
+    temperature: 0.2,
+    ...(system ? { system } : {}),
+    messages: [{ role: "user", content: user }],
+  };
+}
+
+function geminiBody(system: string, user: string, maxTokens: number, jsonMode: boolean) {
+  return {
+    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+    contents: [{ role: "user", parts: [{ text: user }] }],
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens: maxTokens,
+      ...(jsonMode ? { responseMimeType: "application/json" } : {}),
+    },
+  };
+}
+
+async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number): Promise<Response> {
+  await assertPublicEndpoint(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(`${base.replace(/\/$/, "")}/chat/completions`, {
+    return await fetch(url, {
       method: "POST",
       redirect: "manual",
       signal: controller.signal,
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
+      headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   } catch (error) {

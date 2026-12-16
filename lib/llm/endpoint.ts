@@ -1,24 +1,5 @@
 import "server-only";
 import { lookup } from "node:dns/promises";
-import type { LlmVendor } from "./types";
-
-export function defaultBase(vendor: LlmVendor): string {
-  return vendor === "openai" ? "https://api.openai.com/v1" : "https://api.x.ai/v1";
-}
-
-export function defaultModel(vendor: LlmVendor): string {
-  return vendor === "openai" ? "gpt-4o-mini" : "grok-3";
-}
-
-export function resolveBase(vendor: LlmVendor, configured: string): string {
-  const trimmed = configured.trim();
-  return trimmed || defaultBase(vendor);
-}
-
-export function resolveModel(vendor: LlmVendor, configured: string): string {
-  const trimmed = configured.trim();
-  return trimmed || defaultModel(vendor);
-}
 
 export function checkBaseUrl(input: string): { ok: true; value: string } | { ok: false; error: string } {
   const trimmed = input.trim();

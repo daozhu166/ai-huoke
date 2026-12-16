@@ -54,6 +54,7 @@ export default async function HomePage() {
         <InsightCard
           paragraphs={paragraphs}
           mode={mode}
+          label={stored && storedMode ? session.workspace.insightProvider : "规则引擎"}
           at={stored && storedMode && session.workspace.insightAt ? shanghaiStamp(session.workspace.insightAt) : null}
           canWrite={canWrite(session.workspace.role)}
         />

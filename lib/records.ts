@@ -1,7 +1,7 @@
 import type { LeadStatus, Role } from "./labels";
 import type { Filters } from "./filters";
 import type { Icp } from "./icp";
-import type { LlmMode, LlmVendor } from "./llm/types";
+import type { LlmMode } from "./llm/types";
 
 export type MemberRecord = {
   id: string;
@@ -16,14 +16,10 @@ export type WorkspaceView = {
   name: string;
   offer: string;
   icp: Icp;
-  llmVendor: LlmVendor;
-  llmBaseUrl: string;
-  llmModel: string;
-  llmKeySaved: boolean;
-  llmKeyHint: string;
   role: Role;
   insightText: string | null;
   insightMode: LlmMode | null;
+  insightProvider: string;
   insightAt: string | null;
 };
 
@@ -73,6 +69,7 @@ export type LeadCard = {
   source: string;
   score: number | null;
   scoreMode: LlmMode | null;
+  scoreProvider: string;
   updatedAt: string;
 };
 
@@ -96,6 +93,7 @@ export type DraftItem = {
   body: string;
   language: string;
   mode: LlmMode;
+  provider: string;
   angle: string;
   author: string;
   when: string;

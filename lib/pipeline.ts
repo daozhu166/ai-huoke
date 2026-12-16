@@ -13,7 +13,7 @@ import { scoreByRules } from "./score";
 import { roleChangeError } from "./labels";
 import { memberRows } from "./workspace";
 
-const LEAD_SELECT = `select l.id, l.status, l.owner_id, l.source, l.score, l.score_mode, l.score_explanation, l.score_signals, l.updated_at,
+const LEAD_SELECT = `select l.id, l.status, l.owner_id, l.source, l.score, l.score_mode, l.score_provider, l.score_explanation, l.score_signals, l.updated_at,
   p.id as person_id, p.name as person_name, p.title, p.email, p.phone, p.is_sample as person_sample,
   c.id as company_id, c.name as company_name, c.industry, c.city, c.state, c.country, c.unit_count, c.brand,
   c.description, c.keywords, c.is_sample as company_sample,
@@ -57,7 +57,7 @@ export async function getLead(workspaceId: string, id: string): Promise<LeadDeta
       [workspaceId, id],
     ),
     sql<Record<string, unknown>>(
-      `select d.id, d.subject, d.body, d.language, d.mode, d.angle, d.created_at, coalesce(p.display_name, '成员') as author
+      `select d.id, d.subject, d.body, d.language, d.mode, d.provider, d.angle, d.created_at, coalesce(p.display_name, '成员') as author
        from drafts d left join profiles p on p.id = d.author_id
        where d.workspace_id = $1 and d.lead_id = $2 order by d.created_at desc limit 12`,
       [workspaceId, id],
@@ -138,8 +138,8 @@ export async function addLead(actor: Actor, personId: string): Promise<{ id: str
   try {
     await withTransaction(async (query) => {
       await query(
-        `insert into leads (id, workspace_id, person_id, company_id, status, owner_id, source, score, score_explanation, score_mode, score_signals)
-         values ($1,$2,$3,$4,'new',$5,$6,$7,$8,$9,$10::jsonb)`,
+        `insert into leads (id, workspace_id, person_id, company_id, status, owner_id, source, score, score_explanation, score_mode, score_provider, score_signals)
+         values ($1,$2,$3,$4,'new',$5,$6,$7,$8,$9,$10,$11::jsonb)`,
         [
           id,
           actor.workspaceId,
@@ -150,6 +150,7 @@ export async function addLead(actor: Actor, personId: string): Promise<{ id: str
           scored.score,
           scored.explanation,
           scored.mode,
+          scored.providerLabel,
           JSON.stringify(scored.signals),
         ],
       );
@@ -325,9 +326,9 @@ export async function rescore(actor: Actor, leadId: string) {
   const scored = await provider.scoreLead({ ...lead.input, icp: actor.icp });
   await withTransaction(async (query) => {
     await query(
-      `update leads set score = $1, score_explanation = $2, score_mode = $3, score_signals = $4::jsonb, updated_at = now()
-       where id = $5 and workspace_id = $6`,
-      [scored.score, scored.explanation, scored.mode, JSON.stringify(scored.signals), leadId, actor.workspaceId],
+      `update leads set score = $1, score_explanation = $2, score_mode = $3, score_provider = $4, score_signals = $5::jsonb, updated_at = now()
+       where id = $6 and workspace_id = $7`,
+      [scored.score, scored.explanation, scored.mode, scored.providerLabel, JSON.stringify(scored.signals), leadId, actor.workspaceId],
     );
     await query(
       `insert into activities (id, workspace_id, lead_id, actor_id, kind, summary) values ($1,$2,$3,$4,'score',$5)`,
@@ -358,8 +359,8 @@ export async function createDraft(actor: Actor, leadId: string, language: "zh" |
   });
   await withTransaction(async (query) => {
     await query(
-      `insert into drafts (id, workspace_id, lead_id, author_id, subject, body, language, mode, angle)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      `insert into drafts (id, workspace_id, lead_id, author_id, subject, body, language, mode, provider, angle)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         randomUUID(),
         actor.workspaceId,
@@ -369,6 +370,7 @@ export async function createDraft(actor: Actor, leadId: string, language: "zh" |
         draft.body,
         language,
         draft.mode,
+        draft.providerLabel,
         draft.angle,
       ],
     );
@@ -514,17 +516,17 @@ export async function exportCsv(workspaceId: string): Promise<string> {
         statusLabel(asStr(row.status)),
         asStr(row.owner_name),
         row.score == null ? "" : String(row.score),
-        mode === "live" ? "大模型" : mode === "fallback" ? "规则引擎" : "",
+        mode === "live" ? (asStr(row.score_provider) || "大模型") : mode === "fallback" ? "规则引擎" : "",
         sourceLabel(asStr(row.source)),
       ];
     }),
   );
 }
 
-export async function saveInsight(workspaceId: string, paragraphs: string[], mode: LlmMode) {
+export async function saveInsight(workspaceId: string, paragraphs: string[], mode: LlmMode, provider: string) {
   await sql(
-    `update workspaces set insight_text = $1, insight_mode = $2, insight_at = now() where id = $3`,
-    [paragraphs.join("\n\n"), mode, workspaceId],
+    `update workspaces set insight_text = $1, insight_mode = $2, insight_provider = $3, insight_at = now() where id = $4`,
+    [paragraphs.join("\n\n"), mode, provider, workspaceId],
   );
 }
 
@@ -613,6 +615,7 @@ function cardFrom(row: Record<string, unknown>): LeadCard {
     source: asStr(row.source),
     score: asInt(row.score),
     scoreMode: mode === "live" || mode === "fallback" ? mode : null,
+    scoreProvider: asStr(row.score_provider),
     updatedAt: shanghaiStamp(asStr(row.updated_at)),
   };
 }
@@ -650,6 +653,7 @@ function draftFrom(row: Record<string, unknown>): DraftItem {
     body: asStr(row.body),
     language: asStr(row.language),
     mode,
+    provider: asStr(row.provider),
     angle: asStr(row.angle),
     author: asStr(row.author),
     when: shanghaiStamp(asStr(row.created_at)),

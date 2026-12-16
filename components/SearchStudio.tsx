@@ -25,6 +25,7 @@ type Payload = {
   filters: Filters;
   summary: string | null;
   mode: LlmMode | null;
+  providerLabel: string | null;
   notice: string | null;
   results: SearchHit[];
 };
@@ -44,6 +45,7 @@ export function SearchStudio({
   const [results, setResults] = useState(initial);
   const [summary, setSummary] = useState<string | null>(null);
   const [mode, setMode] = useState<LlmMode | null>(null);
+  const [providerLabel, setProviderLabel] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
@@ -59,6 +61,7 @@ export function SearchStudio({
       setFilters(payload.filters);
       setSummary(payload.summary);
       setMode(payload.mode);
+      setProviderLabel(payload.providerLabel);
       setNotice(payload.notice);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "搜索没有完成");
@@ -89,6 +92,7 @@ export function SearchStudio({
       setResults(payload.results);
       setSummary(null);
       setMode(null);
+      setProviderLabel(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "搜索没有完成");
     } finally {
@@ -135,7 +139,7 @@ export function SearchStudio({
 
       {summary ? (
         <section className="panel">
-          <OutputMark mode={mode} notice={notice} />
+          <OutputMark mode={mode} label={providerLabel} notice={notice} />
           <p>{summary}</p>
         </section>
       ) : null}

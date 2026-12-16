@@ -2,11 +2,6 @@ import type { Filters, ParseOutput } from "../filters";
 import type { RubricScore, ScoreInput } from "../score";
 
 export type LlmMode = "live" | "fallback";
-export type LlmVendor = "xai" | "openai";
-
-export function isVendor(value: string): value is LlmVendor {
-  return value === "xai" || value === "openai";
-}
 
 export type Marked<T> = T & {
   mode: LlmMode;

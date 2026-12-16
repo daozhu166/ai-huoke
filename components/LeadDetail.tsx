@@ -56,7 +56,7 @@ export function LeadDetailView({
         <div className="actions">
           <span className="score-block">
             <ScorePill score={lead.score} />
-            {lead.scoreMode === "live" ? <span className="small muted">大模型</span> : lead.scoreMode === "fallback" ? <span className="small muted">规则引擎</span> : null}
+            {lead.scoreMode === "live" ? <span className="small muted">{lead.scoreProvider || "大模型"}</span> : lead.scoreMode === "fallback" ? <span className="small muted">规则引擎</span> : null}
           </span>
           {canWrite ? (
             <>
@@ -87,7 +87,7 @@ export function LeadDetailView({
               <h2>匹配说明</h2>
               {canWrite ? <button className="btn tiny" disabled={pending} type="button" onClick={() => run(() => send(`/api/leads/${lead.id}/score`, "POST"))}>重新评估</button> : null}
             </div>
-            <OutputMark mode={lead.scoreMode} />
+            <OutputMark mode={lead.scoreMode} label={lead.scoreProvider} />
             <pre className="draft">{lead.scoreExplanation || "还没有评估。"}</pre>
           </section>
           <section className="panel">
@@ -109,7 +109,7 @@ export function LeadDetailView({
             ) : null}
             {lead.drafts.length === 0 ? <p className="empty">还没有草稿。</p> : lead.drafts.map((draft) => (
               <article key={draft.id}>
-                <OutputMark mode={draft.mode} />
+                <OutputMark mode={draft.mode} label={draft.provider} />
                 <p><strong>{draft.subject}</strong> · {draft.language === "zh" ? "中文" : "英文"} · {draft.when}</p>
                 <p className="small muted">{draft.angle}</p>
                 <pre className="draft">{draft.body}</pre>

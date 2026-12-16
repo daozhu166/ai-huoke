@@ -19,7 +19,7 @@ export function Shell({ session, children }: { session: Extract<Session, { kind:
         <div className="side-foot">
           <strong>{workspace.name}</strong>
           <span>{viewer.name || "未命名成员"}</span>
-          <span>{roleLabel(workspace.role)} · {session.llmReady ? `模型 ${session.llmVendorLabel}` : "规则引擎"}</span>
+          <span>{roleLabel(workspace.role)} · {session.llmReady ? session.llmVendorLabel : "规则引擎"}</span>
         </div>
       </aside>
       <div className="main">
